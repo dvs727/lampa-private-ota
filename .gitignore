@@ -1,0 +1,8 @@
+node_modules/
+__pycache__/
+*.pem
+*.key
+*.p12
+*.pfx
+verified/
+public/

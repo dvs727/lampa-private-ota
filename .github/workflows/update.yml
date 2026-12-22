@@ -1,0 +1,98 @@
+name: Build and publish verified Lampa
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '23 3 * * *'
+permissions:
+  contents: read
+concurrency:
+  group: lampa-ota-release
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    outputs:
+      changed: ${{ steps.upstream.outputs.changed }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - id: upstream
+        shell: bash
+        run: |
+          set -euo pipefail
+          commit=$(git ls-remote https://github.com/yumata/lampa-source.git refs/heads/main | cut -f1)
+          [[ "$commit" =~ ^[0-9a-f]{40}$ ]]
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+          base="https://${GITHUB_REPOSITORY_OWNER}.github.io/${GITHUB_REPOSITORY#*/}/"
+          old=$(curl -fsSL --max-time 12 "${base}build.json" | jq -r '.upstream_commit' || true)
+          if [[ "$commit" == "$old" ]]; then echo "changed=false" >> "$GITHUB_OUTPUT"; else echo "changed=true" >> "$GITHUB_OUTPUT"; fi
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        if: steps.upstream.outputs.changed == 'true'
+        with:
+          node-version: '22'
+      - if: steps.upstream.outputs.changed == 'true'
+        name: Prepare isolated browser tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends ffmpeg libnss3 libgbm1
+          npm install --prefix "$RUNNER_TEMP/lampa-pw" --ignore-scripts --no-audit --no-fund playwright@1.62.1
+          curl -fsSL --max-time 150 'https://storage.googleapis.com/chrome-for-testing-public/131.0.6778.33/linux64/chrome-headless-shell-linux64.zip' -o "$RUNNER_TEMP/chrome.zip"
+          echo "467927ea92db6e6fda45a338731857ee2983f98ead9006cb55582e3306895e32  $RUNNER_TEMP/chrome.zip" | sha256sum --check
+          unzip -q "$RUNNER_TEMP/chrome.zip" -d "$RUNNER_TEMP/chrome"
+          echo "NODE_PATH=$RUNNER_TEMP/lampa-pw/node_modules" >> "$GITHUB_ENV"
+          echo "CHROMIUM=$RUNNER_TEMP/chrome/chrome-headless-shell-linux64/chrome-headless-shell" >> "$GITHUB_ENV"
+      - name: Build patched application and run all regression tests
+        if: steps.upstream.outputs.changed == 'true'
+        shell: bash
+        env:
+          UPSTREAM_COMMIT: ${{ steps.upstream.outputs.commit }}
+        run: |
+          python3 build.py --commit "$UPSTREAM_COMMIT" --sequence "$GITHUB_RUN_NUMBER" --chromium "$CHROMIUM" --work "$RUNNER_TEMP/lampa-build" --out "$RUNNER_TEMP/lampa-release"
+          node ota/test.cjs
+          node ota/test-browser.cjs "$RUNNER_TEMP/lampa-release"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: steps.upstream.outputs.changed == 'true'
+        with:
+          name: verified-lampa-web
+          path: ${{ runner.temp }}/lampa-release
+          if-no-files-found: error
+          retention-days: 7
+  sign:
+    needs: build
+    if: needs.build.outputs.changed == 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: verified-lampa-web
+          path: verified
+      - name: Verify build metadata and sign manifest (separate trusted job)
+        env:
+          LAMPA_OTA_SIGNING_KEY: ${{ secrets.LAMPA_OTA_SIGNING_KEY }}
+        run: node sign-release.mjs verified public key.public.json
+      - uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa
+        with:
+          path: public
+  deploy:
+    needs: sign
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Publish signed update
+        id: deployment
+        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<widget xmlns="http://www.w3.org/ns/widgets" xmlns:tizen="http://tizen.org/ns/widgets" id="https://lampa-private.local/app" version="0.1.5" viewmodes="maximized">
+  <tizen:application id="LampaPriv1.LampaPrivate" package="LampaPriv1" required_version="5.5"/>
+  <name>Lampa Private</name><content src="index.html"/><icon src="icon.png"/>
+  <tizen:profile name="tv-samsung"/>
+  <tizen:privilege name="http://tizen.org/privilege/internet"/>
+  <tizen:privilege name="http://tizen.org/privilege/tv.inputdevice"/>
+  <access origin="*" subdomains="true"/>
+  <tizen:content-security-policy>default-src * data: blob:; script-src * 'self' 'unsafe-eval' 'unsafe-inline' blob:; style-src * 'unsafe-inline'; connect-src *; img-src * data: blob:; media-src * blob:; child-src 'self' blob:; worker-src 'self' blob:;</tizen:content-security-policy>
+  <tizen:setting screen-orientation="landscape" context-menu="disable" background-support="disable" encryption="disable" install-location="auto" hwkey-event="enable"/>
+  <tizen:metadata key="http://samsung.com/tv/metadata/prelaunch.support" value="false"/>
+</widget>

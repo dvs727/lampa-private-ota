@@ -1,0 +1,126 @@
+diff --git a/src/app.js b/src/app.js
+index 572e387..623f81a 100644
+--- a/src/app.js
++++ b/src/app.js
+@@ -394,6 +394,12 @@ function prepareApp(){
+ 
+     Params.init()
+ 
++    // Register the private engine before any downloaded plugin is loaded.
++    if(window.LampaPrivateInit) {
++        try { window.LampaPrivateInit() }
++        catch(e){ console.warn('Private player initialization failed:', e.message) }
++    }
++
+     LoadingProgress.status('Params init')
+ 
+     Controller.observe()
+diff --git a/src/core/layer.js b/src/core/layer.js
+index 22e52d6..bc3ef21 100644
+--- a/src/core/layer.js
++++ b/src/core/layer.js
+@@ -154,7 +154,7 @@ function frameUpdate(render){
+             read = parseFloat(elem.style.width),
+ 			width = window.innerWidth - (Platform.screen('light') && menu_left == 0 ? menu_width : menu_offset) - navi_width
+ 
+-        if(read !== width) layer_width[i].style.width = width
++        if(read !== width) layer_width[i].style.width = width + 'px'
+     }
+ 
+     for(let i = 0; i < layer_wheight.length; i++){
+@@ -167,7 +167,7 @@ function frameUpdate(render){
+             heig -= attr.getBoundingClientRect().height
+         }
+ 
+-        if(read !== heig) elem.style.height = heig
++        if(read !== heig) elem.style.height = heig + 'px'
+     }
+ 
+     for(let i = 0; i < layer_height.length; i++){
+@@ -180,7 +180,7 @@ function frameUpdate(render){
+             heig -= attr.getBoundingClientRect().height
+         }
+ 
+-        if(read !== heig) elem.style.height = heig
++        if(read !== heig) elem.style.height = heig + 'px'
+     }
+ }
+ 
+diff --git a/src/interaction/app.js b/src/interaction/app.js
+index 9fabad4..0bcc921 100644
+--- a/src/interaction/app.js
++++ b/src/interaction/app.js
+@@ -19,6 +19,8 @@ function close(){
+ }
+ 
+ function loadStyle(){
++    // Private builds ship matching CSS with the signed widget.
++    if(window.LampaPrivateInit) return
+     /** Start - для orsay одни стили, для других другие */
+     let old_css  = $('link[href="css/app.css"]')
+     let urlStyle = 'http://lampa.mx/css/app.css?v'
+@@ -98,4 +100,4 @@ export default {
+     close,
+     loadStyle,
+     modalClose
+-}
+\ No newline at end of file
++}
+diff --git a/src/interaction/player/audio_external.js b/src/interaction/player/audio_external.js
+index 6d993d0..05de348 100644
+--- a/src/interaction/player/audio_external.js
++++ b/src/interaction/player/audio_external.js
+@@ -54,7 +54,7 @@ function isActive(){
+ }
+ 
+ function isDirect(data){
+-    return Boolean(data && data.torrent_hash && String(data.url || '').indexOf('/gst/') < 0)
++    return Boolean(data && !data.private_software && data.torrent_hash && String(data.url || '').indexOf('/gst/') < 0)
+ }
+ 
+ function external(){
+diff --git a/src/interaction/player/error.js b/src/interaction/player/error.js
+index b910ee4..ddd9891 100644
+--- a/src/interaction/player/error.js
++++ b/src/interaction/player/error.js
+@@ -29,10 +29,12 @@ function create(text){
+         <canvas class="player-video__noise-canvas" width="320" height="180"></canvas>
+         <div class="player-video__noise-box">
+             <div class="player-video__noise-icon"><svg><use xlink:href="#sprite-movie"></use></svg></div>
+-            <div class="player-video__noise-text">${text}</div>
++            <div class="player-video__noise-text"></div>
+         </div>
+     </div>`)
+ 
++    noise.html.find('.player-video__noise-text').text(text)
++
+     Video.render().append(noise.html)
+     Video.render().toggleClass('player-video--error', true)
+ 
+diff --git a/src/interaction/player/video.js b/src/interaction/player/video.js
+index 352359c..a0bdde2 100644
+--- a/src/interaction/player/video.js
++++ b/src/interaction/player/video.js
+@@ -180,7 +180,7 @@ function bind(){
+ 
+         if(msg.indexOf('EMPTY SRC') == -1){
+             if(error.code == 3){
+-                listener.send('error', {error: Lang.translate('player_error_one'), fatal: true})
++                listener.send('error', {error: video.privatePlayer && error.message ? error.message : Lang.translate('player_error_one'), fatal: true})
+             }
+             else if(error.code == 4){
+                 if(tryTsFallback()) return
+diff --git a/src/interaction/torserver.js b/src/interaction/torserver.js
+index d8783ed..1fe6fcb 100644
+--- a/src/interaction/torserver.js
++++ b/src/interaction/torserver.js
+@@ -226,7 +226,8 @@ function gstCheck(){
+  * @returns {boolean}
+  */
+ function gstWork(){
+-    return Storage.field('torrserver_gts') && gst_work
++    // Private client decodes the original source locally; the server stays unchanged.
++    return false
+ }
+ 
+ /**

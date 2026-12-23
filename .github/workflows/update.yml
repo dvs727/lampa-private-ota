@@ -1,6 +1,8 @@
 name: Build and publish verified Lampa
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
   schedule:
     - cron: '23 3 * * *'
 permissions:
@@ -26,8 +28,18 @@ jobs:
           [[ "$commit" =~ ^[0-9a-f]{40}$ ]]
           echo "commit=$commit" >> "$GITHUB_OUTPUT"
           base="https://${GITHUB_REPOSITORY_OWNER}.github.io/${GITHUB_REPOSITORY#*/}/"
-          old=$(curl -fsSL --max-time 12 "${base}build.json" | jq -r '.upstream_commit' || true)
-          if [[ "$commit" == "$old" ]]; then echo "changed=false" >> "$GITHUB_OUTPUT"; else echo "changed=true" >> "$GITHUB_OUTPUT"; fi
+          project_commit=$(git rev-parse HEAD)
+          [[ "$project_commit" == "$GITHUB_SHA" && "$project_commit" =~ ^[0-9a-f]{40}$ ]]
+          old=$(curl -fsSL --max-time 12 "${base}build.json" || true)
+          old_upstream=$(jq -r '.upstream_commit // ""' <<< "$old" || true)
+          old_project=$(jq -r '.project_commit // ""' <<< "$old" || true)
+          echo "Upstream: $commit (published: $old_upstream)"
+          echo "Project: $project_commit (published: $old_project)"
+          if [[ "$commit" == "$old_upstream" && "$project_commit" == "$old_project" ]]; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         if: steps.upstream.outputs.changed == 'true'
         with:
@@ -54,6 +66,9 @@ jobs:
           python3 build.py --commit "$UPSTREAM_COMMIT" --sequence "$GITHUB_RUN_NUMBER" --chromium "$CHROMIUM" --work "$RUNNER_TEMP/lampa-build" --out "$RUNNER_TEMP/lampa-release"
           node ota/test.cjs
           node ota/test-browser.cjs "$RUNNER_TEMP/lampa-release"
+          report="$RUNNER_TEMP/lampa-release/build.json"
+          jq --arg project_commit "$GITHUB_SHA" '. + {project_commit: $project_commit}' "$report" > "$report.tmp"
+          mv "$report.tmp" "$report"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: steps.upstream.outputs.changed == 'true'
         with:
@@ -79,7 +94,10 @@ jobs:
       - name: Verify build metadata and sign manifest (separate trusted job)
         env:
           LAMPA_OTA_SIGNING_KEY: ${{ secrets.LAMPA_OTA_SIGNING_KEY }}
-        run: node sign-release.mjs verified public key.public.json
+        run: |
+          set -euo pipefail
+          jq -e --arg commit "$GITHUB_SHA" --argjson sequence "$GITHUB_RUN_NUMBER" '.project_commit == $commit and .sequence == $sequence' verified/build.json >/dev/null
+          node sign-release.mjs verified public key.public.json
       - uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa
         with:
           path: public

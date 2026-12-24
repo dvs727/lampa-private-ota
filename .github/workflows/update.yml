@@ -4,7 +4,7 @@ on:
   push:
     branches: [main]
   schedule:
-    - cron: '23 3 * * *'
+    - cron: '23 3,9,15,21 * * *'
 permissions:
   contents: read
 concurrency:

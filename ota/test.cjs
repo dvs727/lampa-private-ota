@@ -18,5 +18,13 @@ require('./verify.js');
  assert(!d.has(2));assert.equal((await A.verifyStored(1,pub,'lp15-v2',store)).sequence,1);
  await A.stage(env(2),pub,'lp15-v2',1,store,load);await A.verifyStored(2,pub,'lp15-v2',store);
  new Uint8Array(d.get(2).get('app.min.js'))[0]^=1;await assert.rejects(A.verifyStored(2,pub,'lp15-v2',store));await A.verifyStored(1,pub,'lp15-v2',store);
+ // Cache reuse is never trusted without digest verification. A damaged
+ // reused file must be fetched anew; already verified bytes are not fetched.
+ let downloads=0,waits=0;
+ await A.stage(env(3),pub,'lp15-v2',2,store,async(s,n)=>{downloads++;return load(s,n);},{waitIdle:async()=>{waits++;},reuse:async(n)=>{let b=await load(0,n);if(n==='app.min.js')new Uint8Array(b)[0]^=1;return b;}});
+ assert.equal(downloads,1);assert(waits>=2*A.required.length);await A.verifyStored(3,pub,'lp15-v2',store);
+ let simultaneous=0,peak=0,totalReads=0;
+ await A.verifyStored(3,pub,'lp15-v2',{...store,read:async(s,n)=>{simultaneous++;peak=Math.max(peak,simultaneous);await new Promise(r=>setTimeout(r,5));simultaneous--;totalReads++;return store.read(s,n);}});
+ assert.equal(peak,2);assert.equal(totalReads,A.required.length);
  console.log('PASS: valid full release, replay/ABI/path/signature/tamper rejection, interrupted update preserves previous, stored corruption detected');
 })().catch(err=>{console.error(err);process.exit(1)});

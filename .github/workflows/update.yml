@@ -65,6 +65,7 @@ jobs:
         run: |
           python3 build.py --commit "$UPSTREAM_COMMIT" --sequence "$GITHUB_RUN_NUMBER" --chromium "$CHROMIUM" --work "$RUNNER_TEMP/lampa-build" --out "$RUNNER_TEMP/lampa-release"
           node ota/test.cjs
+          node ota/test-store.cjs
           node ota/test-browser.cjs "$RUNNER_TEMP/lampa-release"
           report="$RUNNER_TEMP/lampa-release/build.json"
           jq --arg project_commit "$GITHUB_SHA" '. + {project_commit: $project_commit}' "$report" > "$report.tmp"

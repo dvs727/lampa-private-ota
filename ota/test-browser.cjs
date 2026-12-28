@@ -27,11 +27,14 @@ const temp=fs.mkdtempSync(path.join(os.tmpdir(),'lampa-ota-test-'));
  try{
   const page=await browser.newPage({viewport:{width:1280,height:720},userAgent:'Mozilla/5.0 (SMART-TV; Linux; Tizen 5.5) AppleWebKit/537.36 (KHTML, like Gecko) SamsungBrowser/2.2 Chrome/69.0.3497.106 TV Safari/537.36'});
   await page.addInitScript(()=>{window.tizen={tvinputdevice:{registerKey(){}},application:{getCurrentApplication(){return{appInfo:{id:'LampaPriv1.LampaPrivate'},getRequestedAppControl(){return null},exit(){}}},launchAppControl(){}},ApplicationControl:function(){},ApplicationControlData:function(){}};window.webapis={avplay:{}};window.lampa_settings={mirrors:false,geo:false,socket_use:false,account_use:false,plugins_use:false,plugins_store:false};localStorage.setItem('source','tmdb');localStorage.setItem('language','ru');});
+  let manifestRequests=0,assetRequests=0;
   const icon=fs.readFileSync(path.join(factory,'icon.png'));
   await page.route('**/*',async r=>{
     const u=new URL(r.request().url()),headers={'Access-Control-Allow-Origin':'*'};
     if(u.protocol==='file:')return r.continue();
     if(u.hostname==='updates.fixture.invalid'){
+      if(u.pathname==='/manifest.json')manifestRequests++;
+      if(u.pathname.indexOf('/releases/')===0){assetRequests++;if(assetRequests===1)await new Promise(r=>setTimeout(r,700));}
       const f=path.resolve(published,'.'+decodeURIComponent(u.pathname));
       if(!f.startsWith(published+path.sep)||!fs.existsSync(f))return r.fulfill({status:404,headers});
       return r.fulfill({status:200,headers,body:fs.readFileSync(f)});
@@ -44,6 +47,14 @@ const temp=fs.mkdtempSync(path.join(os.tmpdir(),'lampa-ota-test-'));
   const root=pathToFileURL(path.join(factory,'index.html')).href;
   await page.goto(root);await page.waitForFunction(()=>window.appready===true&&document.querySelectorAll('.card').length>5,null,{timeout:35000});
   assert.equal(await page.evaluate(()=>!!window.OTA_CANDIDATE_MARKER),false);
+  // Navigation must postpone the initial update even beyond the old 5s delay.
+  for(let i=0;i<4;i++){await page.waitForTimeout(8000);await page.keyboard.press('ArrowRight');}
+  assert.equal(manifestRequests,0,'update started during repeated navigation');
+  await page.waitForRequest(r=>r.url().includes('updates.fixture.invalid/releases/'),{timeout:50000});
+  await page.keyboard.press('ArrowRight');
+  await page.waitForTimeout(1700);
+  assert.equal(assetRequests,1,'new asset fetched after user resumed navigating');
+  assert.equal(await page.evaluate(()=>JSON.parse(localStorage.getItem('lampa.private.ota.state.v2')||'{}').candidate||0),0,'partially staged candidate must never activate');
   await page.waitForFunction(()=>JSON.parse(localStorage.getItem('lampa.private.ota.state.v2')||'{}').candidate===1,null,{timeout:90000});
   await page.reload();await page.waitForFunction(()=>window.appready===true&&window.OTA_CANDIDATE_MARKER&&JSON.parse(localStorage.getItem('lampa.private.ota.state.v2')).good===1,null,{timeout:45000});
   await page.waitForFunction(()=>document.querySelectorAll('.card').length>5,null,{timeout:35000});
@@ -54,6 +65,6 @@ const temp=fs.mkdtempSync(path.join(os.tmpdir(),'lampa-ota-test-'));
   await page.evaluate(()=>LampaTizenStore.corrupt(1,'app.min.js'));await page.reload();
   await page.waitForFunction(()=>window.appready===true&&document.querySelectorAll('.card').length>5,null,{timeout:45000});
   assert.equal(await page.evaluate(()=>!!window.OTA_CANDIDATE_MARKER),false);
-  assert.deepEqual(errors,[]);const verified=JSON.parse(fs.readFileSync(path.join(build,'build.json')));verified.ota_browser='PASS';fs.writeFileSync(path.join(build,'build.json'),JSON.stringify(verified,null,2));console.log('PASS: factory startup, automatic candidate download, next-launch activation, real WASM playback, corruption rollback');
+  assert.deepEqual(errors,[]);const verified=JSON.parse(fs.readFileSync(path.join(build,'build.json')));verified.ota_browser='PASS';fs.writeFileSync(path.join(build,'build.json'),JSON.stringify(verified,null,2));console.log('PASS: factory startup, update suppressed during navigation and paused on input, automatic idle candidate download, next-launch activation, real WASM playback, corruption rollback');
  }finally{await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;}).finally(()=>fs.rmSync(temp,{recursive:true,force:true}));

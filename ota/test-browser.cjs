@@ -43,7 +43,8 @@ const temp=fs.mkdtempSync(path.join(os.tmpdir(),'lampa-ota-test-'));
     if(u.hostname==='image.tmdb.org')return r.fulfill({status:200,headers,contentType:'image/png',body:icon});
     return r.abort();
   });
-  const errors=[];page.on('pageerror',e=>errors.push(e.message));page.on('console',m=>{if(/OTA:/.test(m.text()))console.log(m.text());});
+  const errors=[];page.on('pageerror',e=>{errors.push(e.message);console.log('OTA page error:',e.message);});page.on('console',m=>{if(/OTA:|OTA DEBUG:/.test(m.text()))console.log(m.text());});
+   page.on('requestfailed',r=>{if(r.url().startsWith('file:'))console.log('OTA file request failed:',new URL(r.url()).pathname.split('/').slice(-2).join('/'),r.failure()?.errorText);});
   const root=pathToFileURL(path.join(factory,'index.html')).href;
   await page.goto(root);await page.waitForFunction(()=>window.appready===true&&document.querySelectorAll('.card').length>5,null,{timeout:35000});
   assert.equal(await page.evaluate(()=>!!window.OTA_CANDIDATE_MARKER),false);
@@ -56,7 +57,20 @@ const temp=fs.mkdtempSync(path.join(os.tmpdir(),'lampa-ota-test-'));
   assert.equal(assetRequests,1,'new asset fetched after user resumed navigating');
   assert.equal(await page.evaluate(()=>JSON.parse(localStorage.getItem('lampa.private.ota.state.v2')||'{}').candidate||0),0,'partially staged candidate must never activate');
   await page.waitForFunction(()=>JSON.parse(localStorage.getItem('lampa.private.ota.state.v2')||'{}').candidate===1,null,{timeout:90000});
-  await page.reload();await page.waitForFunction(()=>window.appready===true&&window.OTA_CANDIDATE_MARKER&&JSON.parse(localStorage.getItem('lampa.private.ota.state.v2')).good===1,null,{timeout:45000});
+  // Diagnostic only. Observe candidate activation without changing any required check or timeout.
+   console.log('OTA DEBUG: before reload',await page.evaluate(()=>localStorage.getItem('lampa.private.ota.state.v2')));
+   await page.addInitScript(()=>{
+    const begin=performance.now();
+    function snapshot(){
+     let state=null,active=null;
+     try{state=JSON.parse(localStorage.getItem('lampa.private.ota.state.v2')||'{}');}catch(e){}
+     try{active=window.Lampa&&Lampa.Activity&&Lampa.Activity.active()&&Lampa.Activity.active().component||null;}catch(e){}
+     console.log('OTA DEBUG: '+JSON.stringify({elapsedMs:Math.round(performance.now()-begin),state,ready:window.appready===true,candidateMarker:!!window.OTA_CANDIDATE_MARKER,active,player:!!window.LampaPrivatePlayer,cards:document.querySelectorAll('.card').length,base:document.baseURI.includes('/published/releases/')?'candidate':'factory',scripts:Array.from(document.scripts).map(s=>s.src.split('/').pop())}));
+    }
+    snapshot();
+    let count=0;const timer=setInterval(()=>{snapshot();if(++count>=25)clearInterval(timer);},2000);
+   });
+   await page.reload();await page.waitForFunction(()=>window.appready===true&&window.OTA_CANDIDATE_MARKER&&JSON.parse(localStorage.getItem('lampa.private.ota.state.v2')).good===1,null,{timeout:45000});
   await page.waitForFunction(()=>document.querySelectorAll('.card').length>5,null,{timeout:35000});
   await page.waitForTimeout(1000);
   await page.evaluate(async()=>{const bytes=await LampaPrivatePlayer.demoBytes();Lampa.Player.play({url:'lpcodec:http://fixture.invalid/demo',private_fixture:bytes,private_software:true,transcoding:true,launch_player:'inner',card:{title:'OTA fixture',type:'movie'},title:'OTA fixture'});});

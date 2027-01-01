@@ -92,7 +92,9 @@ const torrentServer=http.createServer((req,res)=>{
    catch(e){console.log('Snapshot',await page.evaluate(()=>({events,probe:player.probe,hybrid:player.hybrid,end:player.bufferEnd(),time:player.current(),frames:player.frames.length,queue:player.muxQueue.length,video:player.picture.readyState,audioEnd:player.audioEnd,ctx:player.context.state,report:window.LampaPrivateLastReport})));throw e;}
    assert.equal(await page.evaluate(()=>player.node.error),undefined);
    const first=await page.evaluate(()=>({hybrid:player.hybrid,frameQueue:player.frames.length,time:player.current()}));assert.equal(first.hybrid,name.startsWith('h264'));
-   await page.evaluate(()=>player.node.pause());const paused=await page.evaluate(()=>player.current());await page.waitForTimeout(300);assert(Math.abs(await page.evaluate(()=>player.current())-paused)<.08);
+   await page.evaluate(()=>player.node.pause());const paused=await page.evaluate(()=>player.current());
+   await page.keyboard.press('Shift');await page.waitForTimeout(300);
+   assert(Math.abs(await page.evaluate(()=>player.current())-paused)<.08);
    await page.evaluate(()=>{player.node.currentTime=2;player.node.play();});
    try{await page.waitForFunction(()=>player.current()>2.6 || player.node.error,null,{timeout:25000});}
    catch(e){console.log('Seek snapshot',await page.evaluate(()=>({events,hybrid:player.hybrid,muxBase:player.muxBase,buffered:player.picture.buffered.length,end:player.bufferEnd(),time:player.current(),frameQ:player.frames.length,video:player.picture.readyState,audioEnd:player.audioEnd,ctx:player.context.state,report:window.LampaPrivateLastReport})));throw e;}
@@ -156,6 +158,15 @@ const torrentServer=http.createServer((req,res)=>{
  console.log('Complete Lampa player: own Tube receives and plays fixture',await page.evaluate(()=>{var n=Lampa.PlayerVideo.video();return {connected:n.isConnected,rect:JSON.stringify(n.getBoundingClientRect()),root:Lampa.Player.render()[0].outerHTML.slice(0,200),body:document.body.className,parents:n.parentNode && n.parentNode.className,opened:Lampa.Player.opened(),time:n.currentTime};}));
  await page.screenshot({path:require('path').join(root,'tests/lampa-private-playback.png')});
  await page.evaluate(()=>Lampa.PlayerVideo.destroy());
+ // A recovery seek must happen automatically even below the usual 10s resume threshold.
+ await page.evaluate(async()=>{
+   const bytes=await LampaPrivatePlayer.demoBytes();Lampa.Storage.set('player_timecode','ask');
+   Lampa.Player.play({url:'lpcodec:http://fixture.invalid/resume',private_fixture:bytes,private_software:true,private_resume:2,timeline:{time:0,percent:0},transcoding:true,launch_player:'inner',card:{title:'Recovery resume fixture',type:'movie'},title:'Recovery resume fixture'});
+ });
+ await page.waitForFunction(()=>{var n=Lampa.PlayerVideo.video();return n&&n.privatePlayer&&n.privatePlayer.position===2&&n.currentTime>2.4;},null,{timeout:20000});
+ assert.equal(await page.evaluate(()=>Lampa.PlayerVideo.video().error),undefined);
+ await page.evaluate(()=>Lampa.PlayerVideo.destroy());
+ console.log('Complete Lampa: automatic recovery resume with ask enabled PASS');
  // Automatic fallback, with the same metadata as the actual TorrServer file list.
  await page.evaluate(({url,base,hash,size})=>{
    Lampa.Storage.set('torrserver_url',base);Lampa.Storage.set('torrserver_auth',true);
@@ -195,6 +206,6 @@ const torrentServer=http.createServer((req,res)=>{
  await page.evaluate(()=>Lampa.PlayerVideo.destroy());
  assert.deepEqual(errors,[]);
  
- fs.writeFileSync(path.join(root,'tests/browser-result.json'),JSON.stringify({result:'PASS',checks:['softwareMPEG4AC3','hybridH264AC3','hybridH264DTSwithBframes','softwareMPEG4EAC3','pause','seek','end','packagedLampaInit','fullPlayerTubePlayback','corsHiddenContentRange','automaticNativeFallback','fileWidgetWasmPlayback','shaderColorAndTextureReuse','rebufferHysteresis','packetRecoveryPlayback','persistentDamageReport','rangeOffsetValidation','preloadMigration'],requests,transferred,errors},null,2));
+ fs.writeFileSync(path.join(root,'tests/browser-result.json'),JSON.stringify({result:'PASS',checks:['softwareMPEG4AC3','hybridH264AC3','hybridH264DTSwithBframes','softwareMPEG4EAC3','pause','seek','end','packagedLampaInit','fullPlayerTubePlayback','corsHiddenContentRange','automaticNativeFallback','fileWidgetWasmPlayback','shaderColorAndTextureReuse','rebufferHysteresis','packetRecoveryPlayback','persistentDamageReport','rangeOffsetValidation','preloadMigration','automaticRecoveryResume','pausedGestureDoesNotResume'],requests,transferred,errors},null,2));
  }finally{await browser.close();server.close();torrentServer.close();}
 })().catch(e=>{console.error(e);server.close();torrentServer.close();process.exit(1);});

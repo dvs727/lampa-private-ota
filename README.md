@@ -7,6 +7,35 @@ Automatic updates of the Lampa web application with the preserved Private 0.1.5 
 - The player patch is applied to an exact upstream revision and the complete regression suite must pass. If the patch or dependency manifest conflicts, or tests fail, the old published update remains unchanged.
 - The official original Lampa app and the upstream project are not changed.
 
+## Local playback recovery
+
+All media processing stays on the TV. No film cache, conversion service or media
+files are created on the server. TorrServer continues to supply the original stream.
+
+- Auto mode tries the TV decoder, then the private engine on a codec error. A
+  stalled native movie is restarted once before trying the private engine. Paused,
+  hidden and initially preloading players are excluded from stall detection.
+- Automatic recovery preserves the current position, including near the end and
+  with Lampa's resume preference set to “ask” or “start again”. The private engine
+  also retains its selected audio track and pause state across its own retries.
+- Each playback session has at most two automatic recovery attempts. Temporary
+  network failures can retry; authentication, invalid byte ranges and persistent
+  media damage remain errors. Closing the player cancels pending recovery.
+- The private engine checks actual stream dimensions before decoding. When the
+  Samsung API explicitly reports an FHD device, UHD is rejected with a request
+  to choose a 1080p source. Unknown device capabilities are not treated as FHD.
+  UHD software video and software HDR conversion are not attempted. Compatible
+  UHD devices can still use the hardware path; this does not add codec support.
+- MSE buffer eviction retains an unappended fragment. Diagnostics include the
+  recovery reason, position, buffer reserve and processing speed with waiting time.
+  Diagnostic persistence is throttled during playback. Source URLs and credentials
+  are not included in these reports.
+
+This does not automatically search third-party providers for an alternative movie,
+and does not turn the TV into a real-time 4K HDR transcoder. The FFmpeg WASM binary
+is unchanged. Automated browser tests exercise recovery and device limits; actual
+Samsung hardware still needs a playback check.
+
 ## One-time setup
 
 Create an otherwise empty public repository, upload this source tree, and enable Settings → Pages → GitHub Actions. Generate an independent ECDSA P-256 release key, keep the private PEM in the repository Actions secret LAMPA_OTA_SIGNING_KEY, and commit only its public JWK as key.public.json. It must not be the Samsung certificate. No TV DUID, TorrServer addresses, personal configuration, login, passwords, or Samsung certificate belong in this repository.

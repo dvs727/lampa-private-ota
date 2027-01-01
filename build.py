@@ -47,7 +47,7 @@ widget=work/'widget'
 assert sha(widget/'private/vendor/private-ffmpeg.wasm')==WASM_SHA
 run(['node','-e',"const fs=require('fs'),p=require('path'),a=require(p.resolve('lampa-source/node_modules/acorn'));for(const n of ['app.min.js','private/engine.js','private/integration.js']){a.parse(fs.readFileSync(p.join('widget',n),'utf8'),{ecmaVersion:2018,sourceType:'script'});}"],work)
 reports={'syntax-es2018':'PASS'}
-tests=[('engine','engine-result.json',{}),('recovery','recovery-result.json',{}),('range-prefetch','range-prefetch-result.json',{}),('network','network-result.json',{}),('browser','browser-result.json',{}),('catalog','catalog-result-1920x1080.json',{'TV_WIDTH':'1920','TV_HEIGHT':'1080'}),('catalog','catalog-result-1280x720.json',{'TV_WIDTH':'1280','TV_HEIGHT':'720'})]
+tests=[('engine','engine-result.json',{}),('recovery','recovery-result.json',{}),('range-prefetch','range-prefetch-result.json',{}),('playback','playback-result.json',{}),('network','network-result.json',{}),('browser','browser-result.json',{}),('catalog','catalog-result-1920x1080.json',{'TV_WIDTH':'1920','TV_HEIGHT':'1080'}),('catalog','catalog-result-1280x720.json',{'TV_WIDTH':'1280','TV_HEIGHT':'720'})]
 for script,report,extra in tests:
  assert not (work/'tests'/report).exists()
  run(['node',f'tests/{script}.cjs'],work,{'CHROMIUM':str(chrome),**extra})

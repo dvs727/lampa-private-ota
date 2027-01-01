@@ -124,3 +124,33 @@ index d8783ed..1fe6fcb 100644
  }
  
  /**
+diff --git a/src/interaction/player/timeline.js b/src/interaction/player/timeline.js
+--- a/src/interaction/player/timeline.js
++++ b/src/interaction/player/timeline.js
+@@ -16,6 +16,18 @@
+     })
+ 
+     Video.listener.follow('timeupdate', (e)=>{
++        // Recovery resumes once, including near the end and with 'ask'/'again' enabled.
++        if(work && Number.isFinite(work.private_resume) && e.duration){
++            let position = Math.max(0, Math.min(work.private_resume, e.duration - 0.1))
++            delete work.private_resume
++            if(work.timeline){
++                work.timeline.continued = true
++                work.timeline.continued_bloc = true
++                work.timeline.waiting_for_user = false
++            }
++            Video.to(position)
++            return
++        }
+         if(!work || !work.timeline || work.timeline.waiting_for_user || work.timeline.stop_recording || !e.duration) return
+ 
+         if(Storage.field('player_timecode') !== 'again' && !work.timeline.continued){
+@@ -57,6 +69,7 @@
+ }
+ 
+ function needToContinue(onToggle){
++    if(work && Number.isFinite(work.private_resume)) return
+     if(work && work.timeline && work.timeline.percent){
+         work.timeline.waiting_for_user = false
+ 

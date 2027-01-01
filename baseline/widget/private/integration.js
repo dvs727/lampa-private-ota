@@ -3,9 +3,49 @@
     'use strict';
     root.LampaPrivateInit=function(){
         if(root.LampaPrivateInstalled)return;root.LampaPrivateInstalled=true;
-        var L=root.Lampa, current=null;
+        var L=root.Lampa, current=null, monitor=null;
         function toast(s){L.Noty.show(s);}
         function clone(data){var result={};Object.keys(data || {}).forEach(function(k){result[k]=data[k];});return result;}
+        function stopMonitor(){clearInterval(monitor);monitor=null;}
+        function replay(software,reason){
+            if(!current || current.fallback)return;
+            var attempt=current,next=clone(current.original),video;
+            try{video=L.PlayerVideo.video();}catch(ignore){}
+            var position=Number(video && video.currentTime);
+            if(!isFinite(position) || position<0)position=Number(next.timeline && next.timeline.time) || 0;
+            next.private_resume=position;next.private_recoveries=(current.recoveries || 0)+1;
+            next.timeline=clone(next.timeline);next.timeline.time=position;
+            var duration=Number(video && video.duration);
+            if(duration>0){next.timeline.duration=duration;next.timeline.percent=position/duration*100;}
+            next.transcoding=true;next.launch_player='inner';
+            if(software){next.private_software=true;next.url='lpcodec:'+next.url;next.ffprobe=null;delete next.quality;}
+            delete next.url_reserve;delete next.error;
+            current.fallback=true;stopMonitor();
+            root.LampaPrivateLastReport={version:'0.1.5',stage:'recovering',mode:software?'native → private':'native restart',position:position,recoveries:next.private_recoveries,message:reason};
+            toast(software?'Переключение на собственный движок…':'Восстановление воспроизведения…');
+            setTimeout(function(){
+                if(current!==attempt || !L.Player.opened())return;
+                L.PlayerVideo.destroy(true);L.Player.play(next);
+            },0);
+        }
+        function watchNative(){
+            if(!current || current.fallback || !L.Player.opened())return;
+            var video;
+            try{video=L.PlayerVideo.video();}catch(ignore){return;}
+            if(!video || video.privatePlayer)return;
+            var time=Number(video.currentTime),now=Date.now();
+            if(!isFinite(time))return;
+            if(document.hidden || video.paused || video.ended){current.progressAt=now;current.lastTime=time;return;}
+            if(Math.abs(time-current.lastTime)>.05){current.moved=true;current.progressAt=now;current.lastTime=time;return;}
+            // Do not mistake initial torrent preload or a resume dialog for a stalled movie.
+            if(!current.moved || now-current.progressAt<25000)return;
+            if(current.recoveries>=2){
+                current.fallback=true;stopMonitor();
+                L.PlayerVideo.listener.send('error',{fatal:true,error:'Не удалось восстановить воспроизведение после двух попыток. Выберите другой источник.'});
+                return;
+            }
+            replay(current.recoveries>0 && L.Storage.field('private_media_engine')==='auto','Воспроизведение остановилось и не возобновилось.');
+        }
         function rawSource(url){
             return /^https?:\/\//i.test(url) &&
                 ((/\/stream(?:\/|\?)/i.test(url) && /[?&]link=[a-f0-9]{40}/i.test(url)) || /\/play\/[a-f0-9]{40}\/\d+/i.test(url));
@@ -44,7 +84,7 @@
             L.Storage.set('torrserver_preload',true);
             L.Storage.set('private_network_v2',true);
         }
-        L.SettingsApi.addParam({component:'player',param:{name:'private_media_engine',type:'select',values:{auto:'Авто: ТВ → свой движок',native:'Только декодер телевизора',custom:'Свой движок FFmpeg'},default:'auto'},field:{name:'Lampa Private: движок',description:'Собственные декодеры работают на телевизоре. VPS отдаёт исходный файл.'}});
+        L.SettingsApi.addParam({component:'player',param:{name:'private_media_engine',type:'select',values:{auto:'Авто: ТВ → свой движок',native:'Только декодер телевизора',custom:'Свой движок FFmpeg'},default:'auto'},field:{name:'Lampa Private: движок',description:'Обработка на телевизоре, без сохранения фильма на сервере. Для FHD выбирайте источники до 1080p.'}});
         L.SettingsApi.addParam({component:'player',param:{name:'private_demo',type:'button'},field:{name:'Lampa Private: тест декодера',description:'Встроенный ролик MPEG-4 + AC-3. Не требует TorrServer.'},onRender:function(item){
             item.on('hover:enter',function(){
                 root.LampaPrivatePlayer.demoBytes().then(function(bytes){
@@ -60,6 +100,7 @@
                 if(report.stats){
                     var st=report.stats;
                     summary='Скорость обработки: '+Number(st.decodeSpeed || 0).toFixed(2)+'×\n'+
+                        'Скорость с учётом ожиданий: '+Number(st.wallSpeed || 0).toFixed(2)+'×\n'+
                         'Кадры без преобразования: '+(st.directFrames || 0)+' / '+(st.frames || 0)+'\n'+
                         'Остановки на буферизацию: '+(st.rebuffers || 0)+'\n'+
                         'Ошибочные пакеты: видео '+(st.videoErrors || 0)+', звук '+(st.audioErrors || 0)+'\n'+
@@ -75,15 +116,16 @@
             verify:function(src){return /^lpcodec:/.test(String(src));},
             create:function(callback){
                 var data=L.Player.playdata(),raw=String(data && data.url || '').replace(/^lpcodec:/,'');
-                var p=new root.LampaPrivatePlayer.Player({headers:auth(raw),sizeHint:sizeHint(data,raw),fixtureBytes:data.private_fixture});callback(p.node);return $(p.node);
+                var p=new root.LampaPrivatePlayer.Player({headers:auth(raw),sizeHint:sizeHint(data,raw),fixtureBytes:data.private_fixture,recoveries:data.private_recoveries});callback(p.node);return $(p.node);
             }
         });
         L.Player.listener.follow('create',function(e){
             var data=e.data;if(!data)return;
+            stopMonitor();current=null;
             if(data.private_software){data.transcoding=true;return;}
             if(!rawSource(String(data.url || ''))) {current=null;return;}
             data.url=String(data.url).replace(/([?&])(?:preload|stat|m3u)(?:=[^&]*)?(?=&|$)/g,'$1play');
-            current={original:clone(data),fallback:false};
+            current={original:clone(data),fallback:false,recoveries:Number(data.private_recoveries) || 0,progressAt:Date.now(),lastTime:0,moved:false};
             // These flags prevent old server-transcoding plugins from intercepting our raw source.
             data.transcoding=true;data.launch_player='inner';
             var mode=L.Storage.field('private_media_engine');
@@ -91,6 +133,7 @@
                 data.private_software=true;data.url='lpcodec:'+data.url;data.ffprobe=null;delete data.quality;
                 current.fallback=true;
             }
+            else monitor=setInterval(watchNative,1000);
         });
         L.PlayerVideo.listener.follow('error',function(e){
             if(!current || current.fallback || !e.fatal || L.Storage.field('private_media_engine')!=='auto')return;
@@ -99,19 +142,12 @@
             var media;
             try{media=L.PlayerVideo.video().error || {};}catch(ignore){media={};}
             if([3,4].indexOf(Number(media.code))<0 && !/NOT_SUPPORTED|DECODE|CODEC|FORMAT|FAILED TO INITIALIZE/.test(message))return;
-            current.fallback=true;
-            var attempt=current;
-            var next=clone(current.original);next.private_software=true;next.transcoding=true;next.launch_player='inner';
-            next.url='lpcodec:'+next.url;next.ffprobe=null;delete next.quality;delete next.url_reserve;delete next.error;
+            if(current.recoveries>=2)return;
             // This error is recoverable while the alternative player is being started.
             e.fatal=false;e.error='Переключение на собственный движок…';
-            toast('Проверяем собственный движок на телевизоре…');
-            setTimeout(function(){
-                if(current!==attempt || !L.Player.opened())return;
-                L.PlayerVideo.destroy(true);L.Player.play(next);
-            },0);
+            replay(true,'Ошибка декодера телевизора.');
         });
-        L.Player.listener.follow('destroy',function(){current=null;});
+        L.Player.listener.follow('destroy',function(){current=null;stopMonitor();});
         toast('Lampa Private 0.1.5: собственные декодеры доступны в настройках плеера');
     };
 })(window);
